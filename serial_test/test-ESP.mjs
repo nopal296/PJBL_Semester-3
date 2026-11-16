@@ -26,35 +26,55 @@ function writePort (buffer) {
         port.write(buffer, (error) => (error ? reject(error) : resolve()));
     });
 }
-const drainPort = () =>
-    new Promise((resolve, reject) => {
+function drainPort () {
+    return new Promise((resolve, reject) => {
         port.drain((error) => (error ? reject(error) : resolve()));
     });
+}
+
+async function main () {
+    try {
+        // await openPort();
+        console.log(`Port ${port.path} terbuka (${port.baudRate} baud)`);
+        await writePort(data);
+        await drainPort();
+        console.log(`Terkirim ${data.length} byte:`, data.toString("hex"));
+        // port.close();
+        // console.log("Port Ditutup");
+    } catch (error) {
+        console.log(`Gagal: ${error.message}`);
+        process.exit(1);
+    }
+}
 
 // Tampilkan balasan dari ESP32 (kalau ada)
-port.on("data", (chunk) => {
+port.on("data", async (chunk) => {
     console.log("Diterima dari ESP32 (hex):", chunk.toString("hex"));
+    await main()
 });
 
 port.on("error", (error) => {
     console.log(`Serial error: ${error.message}`);
 });
 
-try {
-    await openPort();
-    console.log(`Port ${port.path} terbuka (${port.baudRate} baud)`);
+await openPort();
+await main();
 
-    // ESP32 biasanya reset saat port dibuka (DTR/RTS), tunggu sampai booting selesai
-    await sleep(2000);
+// try {
+//     await openPort();
+//     console.log(`Port ${port.path} terbuka (${port.baudRate} baud)`);
 
-    await writePort(data);
-    await drainPort(); // pastikan semua byte benar-benar keluar
-    console.log(`Terkirim ${data.length} byte:`, data.toString("hex"));
+//     // ESP32 biasanya reset saat port dibuka (DTR/RTS), tunggu sampai booting selesai
+//     // await sleep(2000);
 
-    // Beri waktu untuk membaca balasan, lalu tutup
-    await sleep(1000);
-    port.close();
-} catch (error) {
-    console.log(`Gagal: ${error.message}`);
-    process.exit(1);
-}
+//     await writePort(data);
+//     await drainPort(); // pastikan semua byte benar-benar keluar
+//     console.log(`Terkirim ${data.length} byte:`, data.toString("hex"));
+
+//     // Beri waktu untuk membaca balasan, lalu tutup
+//     await sleep(1000);
+//     port.close();
+// } catch (error) {
+//     console.log(`Gagal: ${error.message}`);
+//     process.exit(1);
+// }

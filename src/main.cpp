@@ -6,7 +6,7 @@
 
 #define BUILTIN_LED 2
 
-uint8_t connectFrame[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+uint8_t connectFrame[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 uint8_t rxBuff [8];
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
@@ -50,6 +50,10 @@ void loop() {
     Serial.readBytes(rxBuff, 8);
     display.setCursor(0, 0);
     displayDataRx(rxBuff);
+  } else {
+    display.setCursor(0, 0);
+    display.clearDisplay();
+    OLED_ApplyDisplay(&display);
   }
 
   bool res = rxValidationData(rxBuff , connectFrame);
