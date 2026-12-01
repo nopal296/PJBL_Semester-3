@@ -5,6 +5,7 @@
 
 #include "oled.h"
 #include "communication.h"
+#include <bts7960.h>
 
 #define PACKAGE_LEN 11
 
@@ -26,6 +27,9 @@ typedef struct {
   uint8_t txBuff[11];
 } SerialProtocol_t;
 
+bts7960_t motor;
+
+
 SerialProtocol_t MySerialProtocol;
 Dashboard MyDashboard;
 
@@ -34,9 +38,9 @@ uint8_t tx_ACK[11] = {0x01 , 0x02 , 0x03 , 0x04 , 0x05 , 0x06 , 0x07 , 0x08 , 0x
 uint8_t connectFrame[11] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF , 0xFF , 0xFF , 0xFF};
 
 uint8_t rxBuff[11];
+
 uint8_t serialReceive_Connection = 0;
 uint8_t packageReady = 0;
-
 
 
 
@@ -58,11 +62,12 @@ void dumpHex(const uint8_t *d, size_t n) {
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(921600);
   Serial.setRxFIFOFull(PACKAGE_LEN);   
   Serial.setRxTimeout(0);          
   Serial.onReceive(rxDataCallback , false); 
 
+  bts7960_init(&motor, 25, 26, 27, 13, 20000 , 10);
   if (!OLED_Init()) {
     while (true) delay(1000);
   }
@@ -71,19 +76,19 @@ void setup() {
   OLED_transPixel();
   OLED_transGlitch();
 
-  while (MySerialProtocol.statusProtocol != CONNECTED) {
-    OLED_waiting("Waiting Serial");
-    uint8_t connect_ok = rxValidationData(rxBuff , connectFrame);
-    dumpHex(rxBuff , 11);
+  // while (MySerialProtocol.statusProtocol != CONNECTED) {
+  //   OLED_waiting("Waiting Serial");
+  //   uint8_t connect_ok = rxValidationData(rxBuff , connectFrame);
+  //   // dumpHex(rxBuff , 11);
     
-    if (connect_ok) {
-      Serial.println("Konek OK");
+  //   if (connect_ok) {
+  //     // Serial.println("Konek OK");
     
-      MySerialProtocol.statusProtocol = CONNECTED;
-      Serial.write(tx_ACK, 11);
-      packageReady = 0;
-    }
-  }
+  //     MySerialProtocol.statusProtocol = CONNECTED;
+  //     Serial.write(tx_ACK, 11);
+  //     packageReady = 0;
+  //   }
+  // }
 
   OLED_connected();
   delay(500);
@@ -97,10 +102,13 @@ void loop() {
   MyDashboard.status   = ST_RUN;       // ST_IDLE / ST_RUN / ST_WARN / ST_ERROR
 
   if (packageReady) {
-    OLED_Dashboard(MyDashboard , 10);         // aman dipanggil tiap putaran loop()
-    packageReady = 0;
+    OLED_Dashboard(MyDashboard , 0);         // aman dipanggil tiap putaran loop()
+    Serial.write(tx_ACK, 11);
+    packageReady = 0;  
   } else {
     OLED_waiting("Waiting Data");
-  }  
+  }
+  bts7960_set_speed(&motor, 1023);
+  delay(10);
 }
 
