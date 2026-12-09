@@ -9,10 +9,12 @@
 #include <bts7960.h>
 #include <motor_ctrl.h>
 
-#define PACKAGE_LEN 11
+#define PACKAGE_LEN 15
 
 typedef enum {
   NOT_CONNECTED,
+  PAIR,
+  VERIFIED,
   CONNECTED
 } StatusProtocol;
 
@@ -24,23 +26,21 @@ typedef enum {
 typedef struct {
   StatusProtocol statusProtocol;
   StatusPackage statusPackage;
-
-  uint8_t rxBuff[11];
-  uint8_t txBuff[11];
+  uint8_t length;
+  uint8_t rxBuff[15];
+  uint8_t txBuff[15];
 } SerialProtocol_t;
 
 
 // bts7960_t motor;
 MotorBDC_t motor;
 
-SerialProtocol_t MySerialProtocol;
+SerialProtocol_t MySerialProtocol = {.length = 11};
 Dashboard MyDashboard;
 
-uint8_t tx_ACK[11] = {0x01 , 0x02 , 0x03 , 0x04 , 0x05 , 0x06 , 0x07 , 0x08 , 0x09, 0x10 ,0x00};
+uint8_t tx_ACK[15] = {0x00 , 0xFF , 0x00 , 0xFF , 0x00 , 0xFF , 0x00 , 0xFF , 0x00, 0xFF , 0x00 , 0xFF , 0x00 , 0xFF , 0x00};
 
-uint8_t connectFrame[11] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF , 0xFF , 0xFF , 0xFF};
-
-uint8_t rxBuff[11];
+uint8_t connectFrame[15] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF};
 
 uint8_t serialReceive_Connection = 0;
 uint8_t packageReady = 0;
@@ -50,19 +50,19 @@ int32_t encCount = 0;
 int pwmValue = 0;          // nilai PWM dari Serial Monitor
 
 void rxDataCallback () {
-  while (Serial.available() >= PACKAGE_LEN) {
+  if (MySerialProtocol.statusProtocol == PAIR) {
+    OLED_waiting("Konek COK");
+    MySerialProtocol.statusProtocol = CONNECTED;
+  }
+  while (Serial.available() >= MySerialProtocol.length) {
     if (!packageReady) {
-      Serial.readBytes(rxBuff, PACKAGE_LEN);
+      Serial.readBytes(MySerialProtocol.rxBuff, MySerialProtocol.length);
+      // Serial.write(tx_ACK, 11);
       packageReady = 1;
     } else {
       break;                       
     }
   }
-}
-
-void IRAM_ATTR encoderISR() {
-  if (digitalRead(18) == HIGH) encCount++;   // arah maju
-  else                            encCount--;   // arah mundur
 }
 
 void dumpHex(const uint8_t *d, size_t n) {
@@ -71,20 +71,30 @@ void dumpHex(const uint8_t *d, size_t n) {
   Serial.println();
 }
 
+int float_to_uint(float x, float x_min, float x_max, int bits) {
+	float span = x_max - x_min;
+	float offset = x_min;
+
+	if(x > x_max) x = x_max;
+	else if(x < x_min) x = x_min;
+
+	return (int) ((x - offset)*((float)((1<<bits)-1))/span);
+}
+
 void setup() {
   Serial.begin(115200);
-  // Serial.setRxFIFOFull(PACKAGE_LEN);   
-  // Serial.setRxTimeout(0);          
-  // Serial.onReceive(rxDataCallback , false); 
+  Serial.setRxFIFOFull(MySerialProtocol.length);   
+  Serial.setRxTimeout(0);          
+  Serial.onReceive(rxDataCallback , false); 
 
-  // pinMode(19, INPUT_PULLUP);
-  // pinMode(18, INPUT_PULLUP);
-  motor.RPWM = {25, 0};     // {pin, kanal LEDC}
+  pinMode(2, OUTPUT);
+
+  motor.RPWM = {25, 0};     
   motor.LPWM = {26, 1};
-  motor.R_EN = 27;          // -1 kalau R_EN disambung ke VCC
-  motor.L_EN = 13;          // -1 kalau L_EN disambung ke VCC
-  motor.pwm_freq = 20000;   // 20 kHz (tidak berisik)
-  motor.pwm_res  = 10;      // 10 bit -> PWM 0..1023
+  motor.R_EN = 27;          
+  motor.L_EN = 13;          
+  motor.pwm_freq = 20000;   
+  motor.pwm_res  = 10;      
 
   motor.Encoder.pinA = 18;
   motor.Encoder.pinB = 19;
@@ -100,9 +110,6 @@ void setup() {
   motor.PID.cfg_maxOutput = 1023;    // sama dengan PWM max (10 bit)
   Motor_Init(&motor);
 
-  // attachInterrupt(digitalPinToInterrupt(19), encoderISR, FALLING);
-  // bts7960_init(&motor, 25, 26, 27, 13, 20000 , 10);
-
   if (!OLED_Init()) {
     while (true) delay(1000);
   }
@@ -110,20 +117,26 @@ void setup() {
   OLED_introAnimation();
   OLED_transPixel();
   OLED_transGlitch();
+  
+  while (MySerialProtocol.statusProtocol != CONNECTED) {
+    if (MySerialProtocol.statusProtocol == NOT_CONNECTED) {
+      OLED_waiting("Waiting Serial");
+    }
 
-  // while (MySerialProtocol.statusProtocol != CONNECTED) {
-  //   OLED_waiting("Waiting Serial");
-  //   uint8_t connect_ok = rxValidationData(rxBuff , connectFrame);
-  //   // dumpHex(rxBuff , 11);
     
-  //   if (connect_ok) {
-  //     // Serial.println("Konek OK");
+    if (rxValidationData(MySerialProtocol.rxBuff , connectFrame)) {
+      MySerialProtocol.statusProtocol = PAIR;
+      digitalWrite(2, HIGH);  
+      OLED_waiting("Pairing");
+      delay(100);
+    }
     
-  //     MySerialProtocol.statusProtocol = CONNECTED;
-  //     Serial.write(tx_ACK, 11);
-  //     packageReady = 0;
-  //   }
-  // }
+    if (MySerialProtocol.statusProtocol == PAIR) {
+      // Serial.println("Konek OK");
+      Serial.write(tx_ACK, 15);
+      packageReady = 0;
+    }
+  }
 
   OLED_connected();
   delay(500);
@@ -134,19 +147,29 @@ void setup() {
 
 void loop() {
   
-
-  if (Serial.available()) {
-    String input = Serial.readStringUntil('\n');
-    input.trim();                       // buang \r, spasi
-    if (input.length() > 0) {
-      pwmValue = constrain(input.toInt(), -1023, 1023);
-      Serial.printf("PWM => => : %d\n", pwmValue);
-    }
-  }
-  // Serial.printf("Encoder : %d\n", motor.Encoder.enc_value);
-  Serial.printf("RPM : %f\n", Motor_GetRPM(&motor, 0.001));
+  // ----------------- TEST PROGRAM -----------------
+  // if (Serial.available()) {
+  //   String input = Serial.readStringUntil('\n');
+  //   input.trim();                       // buang \r, spasi
+  //   if (input.length() > 0) {
+  //     pwmValue = constrain(input.toInt(), -1023, 1023);
+  //     Serial.printf("PWM => => : %d\n", pwmValue);
+  //   }
+  // }
+  // // Serial.printf("Encoder : %d\n", motor.Encoder.enc_value);
+  // Serial.printf("RPM : %f\n", Motor_GetRPM(&motor, 0.001));
   // bts7960_set_speed(&motor, pwmValue);
 
+  uint8_t pos_H = 0xFF;
+  uint8_t pos_L = 0xFF;
+  uint8_t sudut_H = (float_to_uint(Motor_GetPos(&motor), -720.0 , 720.0 , 16) >> 8) & 0xFF;
+  uint8_t sudut_L = float_to_uint(Motor_GetPos(&motor), -720.0 , 720.0 , 16) & 0xFF;
+  uint8_t rpm_H = 0x00;
+  uint8_t rpm_L = 0x00;
+  uint8_t ADC_H = 0x00;
+  uint8_t ADC_L = 0x00;
+
+  uint8_t arr [9] = {0xFA , pos_H , pos_L , sudut_H , sudut_L , rpm_H , rpm_L , ADC_H , ADC_L};
 
   MyDashboard.rpm      = Motor_GetRPM(&motor, 0.001);
   MyDashboard.angleDeg = Motor_GetPos(&motor);
@@ -155,10 +178,10 @@ void loop() {
   MyDashboard.status   = ST_RUN;       // ST_IDLE / ST_RUN / ST_WARN / ST_ERROR
 
   Motor_SetPWM(&motor, PID_GetPWMFiltered(&motor , pwmValue , Motor_GetRPM(&motor, 0.001) , 0.001));
-  delay(1);
+  delay(10);
   // if (packageReady) {
     OLED_Dashboard(MyDashboard , 0);         // aman dipanggil tiap putaran loop()
-  //   Serial.write(tx_ACK, 11);
+    Serial.write(arr, 11);
   //   packageReady = 0;  
   // } else {
   //   OLED_waiting("Waiting Data");
