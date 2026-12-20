@@ -21,31 +21,30 @@ static void pwm_write(ledc_channel_t ch, uint32_t duty)
 
 static void driver_enable(const bts7960_t *m, int on)
 {
-    gpio_set_level(m->ren, on);
-    gpio_set_level(m->len, on);
+    gpio_set_level(m->en, on);          /* satu pin untuk R_EN dan L_EN */
 }
 
-esp_err_t bts7960_init(bts7960_t *m, int rpwm, int lpwm,
-                       int ren, int len, uint32_t freq_hz, uint8_t res_bits)
+esp_err_t bts7960_init(bts7960_t *m, int rpwm, int lpwm, int en,
+                       uint32_t freq_hz, uint8_t res_bits)
 {
     esp_err_t err;
 
     if (m == NULL || freq_hz == 0) return ESP_ERR_INVALID_ARG;
+    if (rpwm == lpwm || rpwm == en || lpwm == en) return ESP_ERR_INVALID_ARG;
     if (res_bits < RES_BITS_MIN || res_bits > RES_BITS_MAX) return ESP_ERR_INVALID_ARG;
     /* Syarat: freq * 2^resolusi <= 80 MHz */
     if (((uint64_t)freq_hz << res_bits) > APB_CLK_HZ) return ESP_ERR_INVALID_ARG;
 
     m->rpwm = (gpio_num_t)rpwm;
     m->lpwm = (gpio_num_t)lpwm;
-    m->ren  = (gpio_num_t)ren;
-    m->len  = (gpio_num_t)len;
+    m->en   = (gpio_num_t)en;
     m->res_bits  = res_bits;
     m->max_speed = (1UL << res_bits) - 1;
     m->speed = 0;
 
-    /* Pin enable: LOW dulu supaya motor tidak jalan sendiri */
+    /* Pin EN: LOW dulu supaya motor tidak jalan sendiri */
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << ren) | (1ULL << len),
+        .pin_bit_mask = (1ULL << en),
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,

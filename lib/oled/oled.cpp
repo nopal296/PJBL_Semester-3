@@ -1,5 +1,9 @@
 #include "oled.h"
 
+#define DASH_SEP_X   66    // posisi garis pemisah label | nilai
+#define DASH_ROW_Y0  13    // baris pertama
+#define DASH_ROW_H   8     // tinggi tiap baris (font size 1 = 8 px)
+
 const char *APP_NAME = "PJBL A8";        
 const char *APP_SUB  = "ESP32 Minimum System";
 
@@ -179,9 +183,11 @@ void OLED_connected() {
 
 inline const char *dashModeName(uint8_t m) {
   switch (m) {
-    case MODE_MANUAL: return "MANUAL";
-    case MODE_AUTO:   return "AUTO";
-    case MODE_CALIB:  return "CALIB";
+    case MODE_STOP: return "STOP";
+    case MODE_CALIB_REST:  return "CALIB-RESET";
+    case MODE_CALIB_SET:  return "CALIB-SET";
+    case MODE_BALANCE:  return "BALANCE";
+    case MODE_SWING_UP:  return "SWING-UP";
     default:          return "?";
   }
 }
@@ -195,73 +201,59 @@ inline const char *dashStatusName(uint8_t s) {
     default:       return "?";
   }
 }
- 
+static void drawRow(const char *label, const char *value, uint8_t baris) {
+  int y = DASH_ROW_Y0 + baris * DASH_ROW_H;
+
+  display.setCursor(2, y);
+  display.print(label);
+
+  int16_t x1, y1;
+  uint16_t w, h;
+  display.getTextBounds(value, 0, 0, &x1, &y1, &w, &h);
+  display.setCursor(SCREEN_W - 2 - w, y);
+  display.print(value);
+}
+
 void OLED_Dashboard(const Dashboard &v, uint32_t periodMs) {
   static uint32_t lastDraw = 0;
   const uint32_t now = millis();
   if (now - lastDraw < periodMs) return;
   lastDraw = now;
- 
+
   char buf[16];
-  const bool blinkOff = ((now / 300) % 2) == 1;   // untuk kedip WARN/ERROR
- 
+
   display.clearDisplay();
- 
-  // ---- Bar judul: mode (kiri) dan status (kanan) ----
-  display.fillRect(0, 0, 128, 11, SSD1306_WHITE);
-  display.setTextColor(SSD1306_BLACK);
   display.setTextSize(1);
+
+  // ---- Bar judul: mode ----
+  display.fillRect(0, 0, SCREEN_W, 11, SSD1306_WHITE);
+  display.setTextColor(SSD1306_BLACK);
   display.setCursor(3, 2);
   display.print("MODE:");
   display.print(dashModeName(v.mode));
- 
-  const char *st = dashStatusName(v.status);
-  const bool statusBlink = (v.status == ST_WARN || v.status == ST_ERROR);
-  if (!(statusBlink && blinkOff)) {
-    display.setCursor(128 - (int)strlen(st) * 6 - 3, 2);
-    display.print(st);
-  }
   display.setTextColor(SSD1306_WHITE);
- 
-  // ---- Kiri: RPM ----
-  display.setTextSize(1);
-  display.setCursor(3, 17);
-  display.print("RPM");
-  snprintf(buf, sizeof(buf), "%ld", lroundf(v.rpm));
-  display.setTextSize(2);
-  display.setCursor(3, 27);
-  display.print(buf);
- 
-  // ---- Pemisah ----
-  display.drawFastVLine(64, 13, 32, SSD1306_WHITE);
-  display.drawFastHLine(0, 45, 128, SSD1306_WHITE);
- 
-  // ---- Kanan: sudut ----
-  display.setTextSize(1);
-  display.setCursor(68, 17);
-  display.print("ANGLE deg");
+
+  // ---- Garis pemisah label | nilai ----
+  display.drawFastVLine(DASH_SEP_X, 13, SCREEN_H - 13, SSD1306_WHITE);
+
+  // ---- Isi ----
+  snprintf(buf, sizeof(buf), "%ld", (long)v.rawAngle);
+  drawRow("Raw ADC", buf, 0);
+
+  snprintf(buf, sizeof(buf), "%ld", (long)v.rawPos);
+  drawRow("Raw Enc", buf, 1);
+
   snprintf(buf, sizeof(buf), "%.1f", v.angleDeg);
-  display.setTextSize(2);
-  display.setCursor(68, 27);
-  display.print(buf);
- 
-  // ---- Suhu: label, nilai rata kanan, bar ----
-  display.setTextSize(1);
-  display.setCursor(3, 48);
-  display.print("TEMP");
- 
-  if (isnan(v.tempC)) snprintf(buf, sizeof(buf), "-- C");
-  else                snprintf(buf, sizeof(buf), "%.1f C", v.tempC);
-  display.setCursor(128 - (int)strlen(buf) * 6 - 3, 48);
-  display.print(buf);
- 
-  display.drawRect(0, 57, 128, 7, SSD1306_WHITE);
-  if (!isnan(v.tempC)) {
-    float t = constrain(v.tempC, DASH_TEMP_BAR_MIN, DASH_TEMP_BAR_MAX);
-    int w = (int)((t - DASH_TEMP_BAR_MIN) / (DASH_TEMP_BAR_MAX - DASH_TEMP_BAR_MIN) * 124.0f);
-    const bool hot = v.tempC >= DASH_TEMP_WARN;
-    if (!(hot && blinkOff)) display.fillRect(2, 59, w, 3, SSD1306_WHITE);
-  }
- 
+  drawRow("Sudut(deg)", buf, 2);
+
+  snprintf(buf, sizeof(buf), "%.1f", v.posMm);
+  drawRow("Jarak(mm)", buf, 3);
+
+  snprintf(buf, sizeof(buf), "%ld", (long)v.calibAdc);
+  drawRow("ADC Calib", buf, 4);
+
+  snprintf(buf, sizeof(buf), "%.1f", v.calibPos);
+  drawRow("Calib(mm)", buf, 5);
+
   display.display();
 }

@@ -2,6 +2,7 @@
  ******************************************************************************
  * @file    : Motor_ctrl.h
  * @brief   : Motor Controller Library (BTS7960) - versi ESP32 Arduino / PlatformIO
+ *            Versi 3 pin: RPWM, LPWM, dan satu pin EN (R_EN + L_EN disatukan)
  ******************************************************************************
  */
 
@@ -58,8 +59,8 @@ typedef struct {
 typedef struct {
 	MotorPWM_t RPWM;		// PWM arah maju
 	MotorPWM_t LPWM;		// PWM arah mundur
-	int8_t     R_EN;		// pin enable kanan, -1 = tidak dipakai (ke VCC)
-	int8_t     L_EN;		// pin enable kiri,  -1 = tidak dipakai (ke VCC)
+	int8_t     EN;			// pin enable bersama (R_EN dan L_EN pada modul disambung jadi satu),
+					// -1 = tidak dipakai (R_EN dan L_EN langsung ke VCC)
 	uint32_t   pwm_freq;	// frekuensi PWM (Hz), mis. 20000
 	uint8_t    pwm_res;		// resolusi PWM (bit), mis. 10 -> 0..1023
 
@@ -85,5 +86,5 @@ float Motor_GetRPM (MotorBDC_t *Mtr , float dt);    // dt dalam detik
 float PID_GetPWM (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
 float PID_GetPWMFiltered (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
 void  Motor_GenerateHighStiffSP (MotorBDC_t *Mtr , float step_angle);
-
+float Motor_GetLength (MotorBDC_t *Mtr , float radius);
 #endif /* MOTOR_CTRL_H */

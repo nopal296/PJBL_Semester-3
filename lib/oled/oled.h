@@ -20,16 +20,19 @@
 #define DASH_TEMP_BAR_MAX  100.0f   // ujung kanan bar
 #define DASH_TEMP_WARN     70.0f    // di atas ini bar berkedip
 
-enum DashMode   : uint8_t { MODE_MANUAL = 0, MODE_AUTO = 1, MODE_CALIB = 2 };
+enum DashMode   : uint8_t { MODE_STOP = 0, MODE_CALIB_REST = 1, MODE_CALIB_SET = 2 , MODE_BALANCE = 3 , MODE_SWING_UP = 4};
 enum DashStatus : uint8_t { ST_IDLE = 0, ST_RUN = 1, ST_WARN = 2, ST_ERROR = 3 };
  
 // Struct yang tinggal kamu isi
 struct Dashboard {
-  float   rpm      = 0;         // kecepatan (boleh negatif)
-  float   angleDeg = 0;         // sudut 0..360
-  float   tempC    = NAN;       // suhu, NAN = belum terbaca
-  uint8_t mode     = MODE_AUTO;
-  uint8_t status   = ST_IDLE;
+  uint8_t mode;        // MODE_STOP, MODE_BALANCE, dst
+  uint8_t status;      // ST_IDLE, ST_RUN, dst (boleh tetap ada walau tidak ditampilkan)
+  int32_t rawAngle;    // raw ADC sudut (0..4095 atau mV)
+  int32_t rawPos;      // raw encoder (count)
+  float   angleDeg;    // sudut (derajat, 0 = tegak)
+  float   posMm;       // jarak cart (mm)
+  int32_t calibAdc;    // ADC hasil kalibrasi (titik menggantung)
+  float   calibPos;    // posisi hasil kalibrasi (mm)
 };
 
 // ====== Prototype fungsi ======
@@ -47,6 +50,7 @@ void OLED_connected();
 
 inline const char *dashModeName(uint8_t m);
 inline const char *dashStatusName(uint8_t s);
+// static void drawBigValue(const char *s, int x, int y);
 void OLED_Dashboard(const Dashboard &v, uint32_t periodMs);
 
 #endif

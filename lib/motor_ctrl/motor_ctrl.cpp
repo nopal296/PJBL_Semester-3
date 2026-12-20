@@ -2,9 +2,10 @@
  ******************************************************************************
  * @file    : Motor_ctrl.cpp
  * @brief   : Motor Controller Library (BTS7960) - versi ESP32 Arduino / PlatformIO
+ *            Versi 3 pin: RPWM, LPWM, dan satu pin EN (R_EN + L_EN disatukan)
  ******************************************************************************
  */
-
+#define MOTOR_PI 3.14159265358979f
 //	Script  : NOPAL BDC PWM LIBBRARY V2 (BTS7960, ESP32)
 // 	GitHub 	: https://github.com/nopal296
 //	Email 	: nouvalkagendra123@gmail.com
@@ -55,13 +56,10 @@ void Motor_Init (MotorBDC_t *Mtr) {
 	pwm_write(Mtr, &Mtr->RPWM, 0);
 	pwm_write(Mtr, &Mtr->LPWM, 0);
 
-	if (Mtr->R_EN >= 0) pinMode(Mtr->R_EN, OUTPUT);
-	if (Mtr->L_EN >= 0) pinMode(Mtr->L_EN, OUTPUT);
+	if (Mtr->EN >= 0) pinMode(Mtr->EN, OUTPUT);
 
 	MotorEncoder_t *e = &Mtr->Encoder;
-	encoder_init(&e->enc, e->pinA, e->pinB, e->ppr,
-	             e->gear > 0 ? e->gear : 1.0f,
-	             e->mode ? e->mode : ENC_X4, 100);
+	encoder_init(&e->enc, e->pinA, e->pinB, e->ppr, e->gear > 0 ? e->gear : 1.0f, e->mode ? e->mode : ENC_X4, 100);
 	e->ppr_rasio      = e->enc.countsPerRev;
 	e->enc_value      = 0;
 	e->enc_value_prev = 0;
@@ -70,8 +68,7 @@ void Motor_Init (MotorBDC_t *Mtr) {
 }
 
 void Motor_Enable (MotorBDC_t *Mtr , uint8_t enable) {
-	en_write(Mtr->R_EN, enable ? HIGH : LOW);
-	en_write(Mtr->L_EN, enable ? HIGH : LOW);
+	en_write(Mtr->EN, enable ? HIGH : LOW);	// satu pin untuk R_EN dan L_EN
 }
 
 int16_t Motor_MaxPWM (MotorBDC_t *Mtr) {
@@ -197,6 +194,11 @@ float Motor_PosResetPoint (MotorBDC_t *Mtr , float sudut) {
 float Motor_GetPos (MotorBDC_t *Mtr) {
 	Mtr->Encoder.enc_value = encoder_get_count(&Mtr->Encoder.enc);
 	return (float)Mtr->Encoder.enc_value / Mtr->Encoder.ppr_rasio * 360.0f;
+}
+
+float Motor_GetLength (MotorBDC_t *Mtr , float radius) {
+	float angle_deg = Motor_GetPos(Mtr);
+	return angle_deg * (MOTOR_PI / 180.0f) * radius;
 }
 
 float Motor_GetRPM (MotorBDC_t *Mtr , float dt) {
