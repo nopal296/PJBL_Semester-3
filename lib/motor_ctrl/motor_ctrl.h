@@ -1,11 +1,11 @@
 /**
  ******************************************************************************
- * @file    : Motor_ctrl.h
+ * @file    : motor_ctrl.h
  * @brief   : Motor Controller Library (BTS7960) - versi ESP32 Arduino / PlatformIO
  *            Versi 3 pin: RPWM, LPWM, dan satu pin EN (R_EN + L_EN disatukan)
+ *            + PID posisi + Cascade PD untuk inverted pendulum
  ******************************************************************************
  */
-
 //	Script  : NOPAL BDC PWM LIBBRARY V2 (BTS7960, ESP32)
 // 	GitHub 	: https://github.com/nopal296
 //	Email 	: nouvalkagendra123@gmail.com
@@ -14,77 +14,120 @@
 #define MOTOR_CTRL_H
 
 #include <Arduino.h>
-#include <encoder.h>   // library encoder (lib/encoder)
+#include "encoder.h"
 
-/* Exported types ------------------------------------------------------------*/
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/** @brief Satu kanal PWM. channel hanya dipakai di Arduino core 2.x. */
+/* ============================== STRUCT ============================== */
+
+/* PWM satu kanal */
 typedef struct {
-	uint8_t pin;		// pin GPIO (RPWM / LPWM)
-	uint8_t channel;	// kanal LEDC 0..15 (core 2.x), diabaikan di core 3.x
+  uint8_t pin;
+  uint8_t channel;              // dipakai hanya di core 2.x
 } MotorPWM_t;
 
-/** @brief Konfigurasi dan state encoder. */
+/* Encoder motor */
 typedef struct {
-	// konfigurasi (isi sebelum Motor_Init)
-	uint8_t        pinA;
-	uint8_t        pinB;
-	uint16_t       ppr;		// pulsa per putaran satu channel
-	float          gear;		// rasio gearbox (1.0 = tanpa gear)
-	encoder_mode_t mode;		// ENC_X1 / ENC_X2 / ENC_X4
+  uint8_t        pinA;
+  uint8_t        pinB;
+  uint16_t       ppr;           // pulsa per putaran 1 channel
+  float          gear;          // rasio gearbox (1.0 kalau encoder di poros keluaran)
+  encoder_mode_t mode;          // ENC_X1 / ENC_X2 / ENC_X4
 
-	// readonly
-	encoder_t enc;
-	int32_t   enc_value;
-	int32_t   enc_value_prev;
-	float     ppr_rasio;		// count per putaran = ppr x mode x gear
+  encoder_t      enc;           // diisi Motor_Init
+  float          ppr_rasio;     // count per putaran = ppr * mode * gear
+  int32_t        enc_value;
+  int32_t        enc_value_prev;
 } MotorEncoder_t;
 
-/** @brief Gain, state, dan konfigurasi pengendali PID. */
+/* PID bawaan */
 typedef struct {
-	float kp;
-	float ki;
-	float kd;
+  float kp, ki, kd;
+  float integral;
+  float prev_error;
+  float feedback_filtered;
 
-	float integral; 		// Readonly
-	float prev_error; 		// Readonly
-	float feedback_filtered;// Readonly
-
-	float cfg_windup;		// Batas anti windup integral (+/-)
-	float cfg_threshold;	// Steady state threshold
-	float cfg_maxOutput;	// Batas output PID (+/-), 0 = tanpa batas
+  float cfg_threshold;          // |error| < ini -> output 0
+  float cfg_windup;             // batas integral (0 = tanpa batas)
+  float cfg_maxOutput;          // batas output   (0 = tanpa batas)
 } MotorPID_t;
 
-/** @brief Objek utama motor DC dengan driver BTS7960. */
+/* Cascade PD untuk inverted pendulum
+ *   OUT : posisi cart -> sudut referensi   (kp_out, kd_out)
+ *   IN  : sudut       -> PWM               (kp_in,  kd_in)
+ */
 typedef struct {
-	MotorPWM_t RPWM;		// PWM arah maju
-	MotorPWM_t LPWM;		// PWM arah mundur
-	int8_t     EN;			// pin enable bersama (R_EN dan L_EN pada modul disambung jadi satu),
-					// -1 = tidak dipakai (R_EN dan L_EN langsung ke VCC)
-	uint32_t   pwm_freq;	// frekuensi PWM (Hz), mis. 20000
-	uint8_t    pwm_res;		// resolusi PWM (bit), mis. 10 -> 0..1023
+  float kp_in,  kd_in;          // PWM per derajat, PWM per (derajat/detik)
+  float kp_out, kd_out;         // derajat per mm, derajat per (mm/detik)
 
-	MotorEncoder_t Encoder;
-	MotorPID_t     PID;
+  float cfg_pwmMax;             // batas PWM keluaran        (0 = maks resolusi)
+  float cfg_pwmMin;             // kompensasi gesekan motor  (0 = tidak dipakai)
+  float cfg_angleRefMax;        // batas sudut referensi OUT (derajat)
+  float cfg_alpha;              // filter kecepatan 0..1 (kecil = halus)
 
-	float target_SP;	// Setpoint Target
-	float highStiff_SP;	// Meningkat perlahan
+  // dipakai internal
+  float   angle_prev, pos_prev;
+  float   angle_rate, pos_rate; // derajat/detik, mm/detik (sudah difilter)
+  float   angle_ref;            // sudut referensi terakhir dari loop OUT
+  float   pwm;                  // PWM terakhir
+  uint8_t first;
+} MotorCascade_t;
+
+/* Motor BDC + BTS7960 */
+typedef struct {
+  MotorPWM_t     RPWM;
+  MotorPWM_t     LPWM;
+  int8_t         EN;            // -1 kalau tidak dipakai
+  uint32_t       pwm_freq;
+  uint8_t        pwm_res;
+
+  MotorEncoder_t Encoder;
+  MotorPID_t     PID;
+  MotorCascade_t Cascade;
+
+  float          target_SP;
+  float          highStiff_SP;
 } MotorBDC_t;
 
-/* Exported functions --------------------------------------------------------*/
+/* ============================== FUNGSI ============================== */
 
-void  Motor_Init (MotorBDC_t *Mtr);                 // panggil sekali di setup()
-void  Motor_Enable (MotorBDC_t *Mtr , uint8_t enable);
-void  Motor_SetPWM (MotorBDC_t *Mtr , int16_t PWM);  // + maju, - mundur, 0 stop
-void  Motor_Brake (MotorBDC_t *Mtr);
-int16_t Motor_MaxPWM (MotorBDC_t *Mtr);             // nilai PWM maksimal (2^res - 1)
+/* Driver */
+void    Motor_Init   (MotorBDC_t *Mtr);
+void    Motor_Enable (MotorBDC_t *Mtr , uint8_t enable);
+int16_t Motor_MaxPWM (MotorBDC_t *Mtr);
+void    Motor_SetPWM (MotorBDC_t *Mtr , int16_t PWM);          // + maju, - mundur, 0 stop
+void    Motor_Brake  (MotorBDC_t *Mtr);
 
-float Motor_GetPos (MotorBDC_t *Mtr);               // derajat
-float Motor_PosResetPoint (MotorBDC_t *Mtr , float sudut);
-float Motor_GetRPM (MotorBDC_t *Mtr , float dt);    // dt dalam detik
+/* Setpoint */
+void    Motor_GenerateHighStiffSP (MotorBDC_t *Mtr , float step_angle);
 
-float PID_GetPWM (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
-float PID_GetPWMFiltered (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
-void  Motor_GenerateHighStiffSP (MotorBDC_t *Mtr , float step_angle);
-float Motor_GetLength (MotorBDC_t *Mtr , float radius);
+/* PID */
+float   PID_GetPWM         (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
+float   PID_GetPWMFiltered (MotorBDC_t *Mtr , float setpoint_deg , float feedback_deg , float dt);
+
+/* Cascade pendulum
+ *  angle_err_deg : sudut dari posisi TEGAK (0 = tegak, + / - = miring)
+ *  pos_mm        : posisi cart sekarang (mm)
+ *  pos_set_mm    : posisi cart yang diinginkan (mm)
+ *  radius_mm     : jari-jari pulley (mm)
+ *  hasil +       : cart ke arah +, sama seperti Motor_SetPWM
+ */
+void    Cascade_Init    (MotorBDC_t *Mtr);
+void    Cascade_SetGain (MotorBDC_t *Mtr , float kp_in , float kd_in , float kp_out , float kd_out);
+void    Cascade_Reset   (MotorBDC_t *Mtr);
+float   Cascade_GetPWM  (MotorBDC_t *Mtr , float angle_err_deg , float pos_mm , float pos_set_mm , float dt);
+float   Cascade_Run     (MotorBDC_t *Mtr , float angle_err_deg , float pos_set_mm , float radius_mm , float dt);
+
+/* Encoder */
+float   Motor_PosResetPoint (MotorBDC_t *Mtr , float sudut);
+float   Motor_GetPos        (MotorBDC_t *Mtr);                 // derajat poros
+float   Motor_GetLength     (MotorBDC_t *Mtr , float radius);  // satuan = satuan radius
+float   Motor_GetRPM        (MotorBDC_t *Mtr , float dt);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* MOTOR_CTRL_H */

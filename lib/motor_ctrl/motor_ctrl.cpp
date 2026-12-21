@@ -1,6 +1,6 @@
 /**
  ******************************************************************************
- * @file    : Motor_ctrl.cpp
+ * @file    : motor_ctrl.c
  * @brief   : Motor Controller Library (BTS7960) - versi ESP32 Arduino / PlatformIO
  *            Versi 3 pin: RPWM, LPWM, dan satu pin EN (R_EN + L_EN disatukan)
  ******************************************************************************
@@ -180,6 +180,107 @@ float PID_GetPWMFiltered (MotorBDC_t *Mtr , float setpoint_deg , float feedback_
 	Mtr->PID.prev_error = error;
 
 	return pid_clamp_output(&Mtr->PID, proportional + integral + derivative);
+}
+
+/* Cascade pendulum ----------------------------------------------------------*/
+
+static float casc_wrap180 (float a) {
+	while (a > 180.0f)  a -= 360.0f;
+	while (a < -180.0f) a += 360.0f;
+	return a;
+}
+
+static float casc_clamp (float v , float lim) {
+	if (lim <= 0) return v;
+	if (v >  lim) return  lim;
+	if (v < -lim) return -lim;
+	return v;
+}
+
+/**
+ * Isi nilai awal cascade. Panggil SETELAH Motor_Init.
+ * Gain awal 0 -> isi pakai Cascade_SetGain.
+ */
+void Cascade_Init (MotorBDC_t *Mtr) {
+	MotorCascade_t *c = &Mtr->Cascade;
+	if (c->cfg_pwmMax      <= 0) c->cfg_pwmMax      = (float)Motor_MaxPWM(Mtr);
+	if (c->cfg_angleRefMax <= 0) c->cfg_angleRefMax = 5.0f;
+	if (c->cfg_alpha       <= 0) c->cfg_alpha       = 0.3f;
+	Cascade_Reset(Mtr);
+}
+
+void Cascade_SetGain (MotorBDC_t *Mtr , float kp_in , float kd_in , float kp_out , float kd_out) {
+	Mtr->Cascade.kp_in  = kp_in;
+	Mtr->Cascade.kd_in  = kd_in;
+	Mtr->Cascade.kp_out = kp_out;
+	Mtr->Cascade.kd_out = kd_out;
+}
+
+/**
+ * Panggil saat MULAI balance (misal begitu batang ditegakkan),
+ * supaya kecepatan lama tidak bikin motor menyentak.
+ */
+void Cascade_Reset (MotorBDC_t *Mtr) {
+	MotorCascade_t *c = &Mtr->Cascade;
+	c->angle_rate = 0;
+	c->pos_rate   = 0;
+	c->angle_ref  = 0;
+	c->pwm        = 0;
+	c->first      = 1;
+}
+
+/**
+ * Hitung PWM cascade (TIDAK menggerakkan motor).
+ *   OUT : angle_ref = kp_out*(pos_set - pos) - kd_out*pos_rate
+ *         (cart di kanan setpoint -> pendulum "diminta" miring ke kiri)
+ *   IN  : pwm = kp_in*(angle - angle_ref) + kd_in*angle_rate
+ *         (pendulum miring ke + -> cart dikejar ke +)
+ */
+float Cascade_GetPWM (MotorBDC_t *Mtr , float angle_err_deg , float pos_mm , float pos_set_mm , float dt) {
+	MotorCascade_t *c = &Mtr->Cascade;
+	if (dt <= 0) dt = 0.001f;
+
+	// ---- kecepatan sudut & posisi (difilter) ----
+	if (c->first) {
+		c->angle_prev = angle_err_deg;
+		c->pos_prev   = pos_mm;
+		c->first      = 0;
+	}
+	float angRate = casc_wrap180(angle_err_deg - c->angle_prev) / dt;
+	float posRate = (pos_mm - c->pos_prev) / dt;
+	c->angle_rate += c->cfg_alpha * (angRate - c->angle_rate);
+	c->pos_rate   += c->cfg_alpha * (posRate - c->pos_rate);
+	c->angle_prev  = angle_err_deg;
+	c->pos_prev    = pos_mm;
+
+	// ---- OUT: posisi -> sudut referensi ----
+	float pos_err = pos_set_mm - pos_mm;
+	c->angle_ref  = c->kp_out * pos_err - c->kd_out * c->pos_rate;
+	c->angle_ref  = casc_clamp(c->angle_ref, c->cfg_angleRefMax);
+
+	// ---- IN: sudut -> PWM ----
+	float e = angle_err_deg - c->angle_ref;
+	float u = c->kp_in * e + c->kd_in * c->angle_rate;
+
+	// ---- kompensasi gesekan + batas ----
+	if (c->cfg_pwmMin > 0) {
+		if (u > 1.0f)       u += c->cfg_pwmMin;
+		else if (u < -1.0f) u -= c->cfg_pwmMin;
+		else                u  = 0;
+	}
+	c->pwm = casc_clamp(u, c->cfg_pwmMax);
+	return c->pwm;
+}
+
+/**
+ * Versi "sekali panggil": baca posisi encoder, hitung cascade, gerakkan motor.
+ * radius_mm = jari-jari pulley dalam MM. Return PWM yang dipakai.
+ */
+float Cascade_Run (MotorBDC_t *Mtr , float angle_err_deg , float pos_set_mm , float radius_mm , float dt) {
+	float pos = Motor_GetLength(Mtr, radius_mm);
+	float pwm = Cascade_GetPWM(Mtr, angle_err_deg, pos, pos_set_mm, dt);
+	Motor_SetPWM(Mtr, (int16_t)pwm);
+	return pwm;
 }
 
 /* Encoder -------------------------------------------------------------------*/
