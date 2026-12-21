@@ -13,18 +13,14 @@
 #define PIN_EN        27   // R_EN dan L_EN disambung jadi satu
 #define PIN_ENC_A     19   // encoder A
 #define PIN_ENC_B     18   // encoder B
-#define PIN_POT       34   // potensiometer / sensor sudut (ADC1)
 
+#define PIN_POT            34        // ADC1
+#define POT_VCC_MV         3300.0f   // VCC 3.3 V
+#define POT_SUDUT_LISTRIK  345.0f    // sudut terbaca WDD35D4-5K
+#define POT_N_RATA         16        // rata-rata tiap baca
+#define PRINT_MS           100       // interval tampil di Serial
 
-
-
-// ----- sensor sudut (WDD35D4-5K) -----
-#define POT_SUDUT_LISTRIK  345.0f   // sudut listrik pot (derajat)
-#define POT_VCC_MV         3300.0f  // tegangan suplai pot (ukur pakai multimeter, misal 3280)
-#define POT_N_RATA         16       // jumlah sampel rata-rata tiap baca
-#define KAL_SAMPEL         200      // jumlah sampel saat kalibrasi
-#define KAL_TUNGGU_MS      2000     // tunggu pendulum diam sebelum kalibrasi
-#define ARAH_SUDUT         1.0f     // ganti -1.0f kalau arah + / - terbalik
+float POT_MV_BAWAH = 0;         
 
 typedef struct {
   uint8_t status;
@@ -38,48 +34,48 @@ SerialProtocol_t MySerial = {.length = 15};
 Dashboard dash;
 
 uint8_t frame_ok[15] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF , 0xFF};
-float POT_OFFSET = 0;   // sudut pot (derajat) saat pendulum MENGGANTUNG
 
 
+// TELEM DATA
 float DATA_CALIB = 0;
 float DATA_POS_MM = 0;
 float DATA_ANGLE_DEG = 0;
-float DATA_POS_SET_MM = 0;
 
+// SET FRAME VAR
 float DATA_KP_IN = 0;
+float DATA_KI_IN = 0;
 float DATA_KD_IN = 0;
 float DATA_KP_OUT = 0;
+float DATA_KI_OUT = 0;
 float DATA_KD_OUT = 0;
+float DATA_POS_SET_MM = 0;
 
-// baca sudut mentah pot (0..345 derajat), rata-rata beberapa sampel
-float readDeg() {
-  uint32_t sum = 0;
-  for (uint8_t i = 0; i < POT_N_RATA; i++) {
-    sum += analogReadMilliVolts(PIN_POT);   // sudah dikalibrasi pabrik ESP32
-  }
-  float mv = (float)sum / POT_N_RATA;
-  return (mv / POT_VCC_MV) * POT_SUDUT_LISTRIK;
-}
 
-// bungkus sudut ke rentang -180..180
 float wrap180(float a) {
   while (a > 180.0f)  a -= 360.0f;
   while (a < -180.0f) a += 360.0f;
   return a;
 }
 
-float kalibrasi(uint16_t sample) {
-  float sum = 0;
-  for (uint16_t i = 0; i < sample; i++) {
-    sum += readDeg();
-    delay(2);                           // jeda kecil antar sampel
-  }
-  return sum / sample;
+float readPotMv() {
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < POT_N_RATA; i++) sum += analogReadMilliVolts(PIN_POT);
+  return (float)sum / POT_N_RATA;
 }
 
-float bacaSudut() {
-  float th = (readDeg() - POT_OFFSET) * ARAH_SUDUT + 180.0f;
-  return wrap180(th);
+float readSudut() {
+  float deg = (readPotMv() - POT_MV_BAWAH) / POT_VCC_MV * POT_SUDUT_LISTRIK;
+  return wrap180(deg);
+}
+
+void kalibrasiSudut() {
+  Serial.println("Kalibrasi... diamkan pendulum menggantung");
+  OLED_waiting("LET HANGING...");
+  delay(2000);
+  float sum = 0;
+  for (int i = 0; i < 200; i++) { sum += readPotMv(); delay(2); }
+  POT_MV_BAWAH = sum / 200;
+  // Serial.printf("Selesai. POT_MV_BAWAH = %.1f mV\n", POT_MV_BAWAH);
 }
 
 void rxDataCallback () {
@@ -95,6 +91,7 @@ void setup()
   Serial.setRxTimeout(0);          
   Serial.onReceive(rxDataCallback , false); 
 
+  
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_POT, ADC_11db);   
 
@@ -114,7 +111,7 @@ void setup()
 
   motor.Encoder.pinA = PIN_ENC_A;
   motor.Encoder.pinB = PIN_ENC_B;
-  motor.Encoder.ppr  = 1090;       // isi sesuai spesifikasi encoder
+  motor.Encoder.ppr  = 191; //1090       // isi sesuai spesifikasi encoder
   motor.Encoder.gear = 1.0f;
   motor.Encoder.mode = ENC_X4;
 
@@ -135,10 +132,10 @@ void setup()
   OLED_connected();
   delay(500);
   dash.mode     = MODE_STOP;                     // variabel mode milikmu
-  DATA_POS_MM = Motor_GetLength(&motor, 1.8f);
+  DATA_POS_MM = 100;
   DATA_ANGLE_DEG = 90;
-  DATA_CALIB = 0.0f;
-  DATA_POS_SET_MM = 90.0f;
+  DATA_CALIB = 45;
+  DATA_POS_SET_MM = 100;
 }
 
 DashMode setMode () {
@@ -150,12 +147,39 @@ DashMode setMode () {
     break;
     case 0xFD : {mode = MODE_CALIB_SET;}
     break;
-    case 0xFC : {mode = MODE_BALANCE;}
+    case 0xFC : {mode = MODE_BALANCE;}  
     break;
     case 0xFB : {mode = MODE_SWING_UP;}
     break;
   }
   return mode;
+}
+
+void PARSE_SERIAL () {
+  uint16_t raw_kp_in = MySerial.rxBuff[1] << 8 | MySerial.rxBuff[2];
+  uint16_t raw_ki_in = MySerial.rxBuff[3] << 8 | MySerial.rxBuff[4];
+  uint16_t raw_kd_in = MySerial.rxBuff[5] << 8 | MySerial.rxBuff[6];
+  uint16_t raw_kp_out = MySerial.rxBuff[7] << 8 | MySerial.rxBuff[8];
+  uint16_t raw_ki_out = MySerial.rxBuff[9] << 8 | MySerial.rxBuff[10];
+  uint16_t raw_kd_out = MySerial.rxBuff[11] << 8 | MySerial.rxBuff[12];
+  uint16_t raw_pos_set = MySerial.rxBuff[13] << 8 | MySerial.rxBuff[14];
+
+  DATA_KP_IN = uint_to_float(raw_kp_in , 0, 200, 16);
+  DATA_KI_IN = uint_to_float(raw_ki_in , 0, 200, 16);
+  DATA_KD_IN = uint_to_float(raw_kd_in , 0, 200, 16);;
+  DATA_KP_OUT = uint_to_float(raw_kp_out , 0, 200, 16);;
+  DATA_KI_OUT = uint_to_float(raw_ki_out , 0, 200, 16);;
+  DATA_KD_OUT = uint_to_float(raw_kd_out , 0, 200, 16);;
+  DATA_POS_SET_MM = uint_to_float(raw_pos_set , -100, 100, 16);;
+}
+
+void UPDATE_DASHBOARD () {
+  dash.rawAngle = 0;              // atau (int32_t)mv
+  dash.rawPos   = encoder_get_count(&motor.Encoder.enc);          // sesuaikan nama fungsi encoder di motor_ctrl
+  dash.calibAdc = 0;   
+  dash.angleDeg = DATA_ANGLE_DEG;                  // 0 = tegak
+  dash.posMm    = DATA_POS_MM;
+  dash.calibPos = DATA_CALIB;
 }
 
 void TELEM_SERIAL () {
@@ -176,47 +200,46 @@ void loop() {
   
   DashMode MODE = setMode();
   
-
-  dash.rawAngle = analogRead(PIN_POT);              // atau (int32_t)mv
-  dash.rawPos   = encoder_get_count(&motor.Encoder.enc);           // sesuaikan nama fungsi encoder di motor_ctrl
-  dash.calibAdc = 0;   
-  dash.angleDeg = DATA_ANGLE_DEG;                  // 0 = tegak
-  dash.posMm    = DATA_POS_SET_MM;
-  dash.calibPos = DATA_CALIB;
-
-  TELEM_SERIAL( );
   switch (MODE) {
     case MODE_STOP : {
       dash.mode = MODE_STOP;
     } break;
     case MODE_CALIB_REST : {
-      dash.mode = MODE_CALIB_REST;
-      
-      DATA_CALIB = 0.0f;
-      DATA_POS_SET_MM = 0.0f;
-      encoder_reset(motor.Encoder);
+      Motor_SetPWM(&motor, 0);                 // pastikan motor mati
+      if (dash.mode != MODE_CALIB_REST) {      // baru masuk mode ini -> reset SEKALI
+        dash.mode = MODE_CALIB_REST;        // encoder_reset + nolkan enc_value
+        DATA_CALIB  = 0.0f;
+        DATA_POS_MM = 0.0f;
+        encoder_reset(&motor.Encoder.enc);
+      }
     } break;
     case MODE_CALIB_SET : {
-      dash.mode = MODE_CALIB_SET ;
-      
-      DATA_CALIB = DATA_POS_SET_MM / 2;
-      Motor_SetPWM(PID_GetPWM (&motor , DATA_CALIB  , DATA_POS_MM , 0.005));
+      if (dash.mode == MODE_CALIB_SET) {
+        
+        Motor_SetPWM(&motor , (int16_t)PID_GetPWM (&motor , DATA_CALIB  , DATA_POS_MM , 0.005));
+      } else {
+        kalibrasiSudut();
+        dash.mode = MODE_CALIB_SET ;
+        DATA_CALIB = DATA_POS_MM / 2.0f;
+      }
     } break;
     case MODE_BALANCE : {
+
       dash.mode = MODE_BALANCE;
+      PARSE_SERIAL();
     } break;
     case MODE_SWING_UP : {
       dash.mode = MODE_SWING_UP;
+      PARSE_SERIAL();
     }break;
   }
+
+  DATA_ANGLE_DEG = readSudut();                  // 0 = tegak
+  DATA_POS_MM = Motor_GetLength(&motor , 1.8);
+  
+  UPDATE_DASHBOARD();
+  TELEM_SERIAL();
   OLED_Dashboard(dash, 200);
-  
-  
-
-
-  
-  
-  
   
   delay(5);
   // static uint32_t tLast = 0;
